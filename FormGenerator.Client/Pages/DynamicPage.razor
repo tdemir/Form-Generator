@@ -1,0 +1,216 @@
+@page "/forms/{Id:int}"
+@using System.Text.Json
+@using FormGenerator.Shared
+@using Syncfusion.Blazor.Grids
+@using Syncfusion.Blazor.Inputs
+@using Syncfusion.Blazor.Calendars
+@using Syncfusion.Blazor.Buttons
+@using Syncfusion.Blazor.Popups
+@inject HttpClient Http
+@inject NavigationManager Navigation
+@inject IJSRuntime JSRuntime
+
+@if (formDefinition == null)
+{
+    <p>Loading form...</p>
+}
+else
+{
+    <h3>@formDefinition.Title</h3>
+
+    <AuthorizeView Context="authContext">
+        <Authorized>
+            @{
+                var toolbarItems = new List<string>() { "Add", "Edit" };
+                if (authContext.User.IsInRole(AppRoles.SuperAdmin) || authContext.User.IsInRole(AppRoles.Admin))
+                {
+                    toolbarItems.Add("Delete");
+                }
+            }
+            <SfGrid @ref="Grid" TValue="ConfigurableData" DataSource="@gridData" Toolbar="@toolbarItems">
+                <GridEvents OnActionBegin="ActionBeginHandler" TValue="ConfigurableData"></GridEvents>
+                <GridEditSettings AllowAdding="true" AllowEditing="true" AllowDeleting="true"></GridEditSettings>
+                <GridColumns>
+            <GridColumn Field=@nameof(ConfigurableData.Id) IsPrimaryKey="true" Visible="false"></GridColumn>
+            @foreach (var field in formDefinition.Fields.Where(f => f.VisibleInList).OrderBy(f => f.Order))
+            {
+                <GridColumn HeaderText="@field.Label">
+                    <Template>
+                        @{
+                            var data = (context as ConfigurableData);
+                            var val = data?.GetValue(field.Name);
+                            
+                            if (field.Type == FieldType.Date && val != null)
+                            {
+                                if (DateTime.TryParse(val.ToString(), out DateTime dt))
+                                {
+                                    string fmt = "dd.MM.yyyy";
+                                    if (!string.IsNullOrEmpty(field.Configuration))
+                                    {
+                                        if (field.Configuration.Trim().StartsWith("{"))
+                                        {
+                                            try
+                                            {
+                                                using var doc = JsonDocument.Parse(field.Configuration);
+                                                if (doc.RootElement.TryGetProperty("Format", out var fmtProp))
+                                                {
+                                                    fmt = fmtProp.GetString() ?? "dd.MM.yyyy";
+                                                }
+                                            }
+                                            catch { fmt = field.Configuration; }
+                                        }
+                                        else
+                                        {
+                                            fmt = field.Configuration;
+                                        }
+                                    }
+                                    <span>@dt.ToString(fmt)</span>
+                                }
+                                else
+                                {
+                                     <span>@val</span>
+                                }
+                            }
+                            else if (field.Type == FieldType.Checklist && val is JsonElement je && je.ValueKind == JsonValueKind.Array)
+                            {
+                                int total = je.GetArrayLength();
+                                int completed = 0;
+                                foreach (var item in je.EnumerateArray())
+                                {
+                                    if (item.TryGetProperty("Checked", out var checkedProp) && checkedProp.GetBoolean())
+                                    {
+                                        completed++;
+                                    }
+                                }
+                                <span class="badge bg-info">@completed / @total Tamamlandı</span>
+                            }
+                            else
+                            {
+                                <span>@val</span>
+                            }
+                        }
+                    </Template>
+                </GridColumn>
+            }
+        </GridColumns>
+            </SfGrid>
+        </Authorized>
+    </AuthorizeView>
+}
+
+@code {
+    [Parameter]
+    public int Id { get; set; }
+
+    private FormDefinition? formDefinition;
+    private List<ConfigurableData> gridData = new();
+    SfGrid<ConfigurableData>? Grid;
+    
+    // NavigationManager invalid injection fixed by directive at top
+
+    protected override async Task OnParametersSetAsync()
+    {
+        await LoadForm();
+    }
+
+    private async Task LoadForm()
+    {
+        try
+        {
+            formDefinition = await Http.GetFromJsonAsync<FormDefinition>($"api/forms/{Id}");
+            if (formDefinition != null)
+            {
+               await LoadData();
+            }
+        }
+        catch (Exception ex)
+        {
+            Console.WriteLine(ex.Message);
+        }
+    }
+
+    private async Task LoadData()
+    {
+         var dataList = await Http.GetFromJsonAsync<List<FormData>>($"api/data/{Id}");
+         if (dataList != null)
+         {
+             gridData = dataList.Select(d => new ConfigurableData(d)).ToList();
+         }
+    }
+
+    public async Task ActionBeginHandler(ActionEventArgs<ConfigurableData> args)
+    {
+        if (args.RequestType == Syncfusion.Blazor.Grids.Action.Add)
+        {
+             args.Cancel = true;
+             Navigation.NavigateTo($"forms/{Id}/entry");
+        }
+        else if (args.RequestType == Syncfusion.Blazor.Grids.Action.BeginEdit)
+        {
+             args.Cancel = true;
+             Navigation.NavigateTo($"forms/{Id}/entry/{args.Data.Id}");
+        }
+        else if (args.RequestType == Syncfusion.Blazor.Grids.Action.Delete)
+        {
+             args.Cancel = true; 
+             bool confirmed = await JSRuntime.InvokeAsync<bool>("confirm", "Bu kaydı silmek istediğinize emin misiniz?");
+             if (confirmed)
+             {
+                 await Http.DeleteAsync($"api/data/{args.Data.Id}");
+                 await LoadData();
+             }
+        }
+    }
+
+    // Wrapper class to handle dynamic properties for SfGrid
+    public class ConfigurableData
+    {
+        public int Id { get; set; }
+        public Dictionary<string, object> Values { get; set; } = new();
+
+        public ConfigurableData() { }
+
+        public ConfigurableData(FormData source)
+        {
+            Id = source.Id;
+            try
+            {
+                Values = JsonSerializer.Deserialize<Dictionary<string, object>>(source.JsonData) ?? new();
+            }
+            catch
+            {
+                Values = new();
+            }
+        }
+
+        public object? GetValue(string key)
+        {
+            if (Values.ContainsKey(key))
+            {
+                // JsonElement handling if needed, simplified for string/primitives
+                var val = Values[key];
+                 if (val is JsonElement je)
+                {
+                     // Convert JsonElement back to primitive
+                    if (je.ValueKind == JsonValueKind.String) return je.GetString();
+                    if (je.ValueKind == JsonValueKind.Number) return je.GetDouble();
+                    if (je.ValueKind == JsonValueKind.True || je.ValueKind == JsonValueKind.False) return je.GetBoolean();
+                }
+                return val;
+            }
+            return null;
+        }
+
+        public void SetValue(string key, object? value)
+        {
+            if (Values.ContainsKey(key))
+            {
+                Values[key] = value!;
+            }
+            else
+            {
+                Values.Add(key, value!);
+            }
+        }
+    }
+}

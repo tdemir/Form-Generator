@@ -1,0 +1,39 @@
+﻿<CascadingAuthenticationState>
+    <Router AppAssembly="@typeof(App).Assembly">
+        <Found Context="routeData">
+            <AuthorizeRouteView RouteData="@routeData" DefaultLayout="@typeof(MainLayout)">
+                <NotAuthorized>
+                    @if (context.User.Identity?.IsAuthenticated != true)
+                    {
+                        @if (routeData.PageType != typeof(FormGenerator.Client.Pages.Login))
+                        {
+                            <RedirectToLogin />
+                        }
+                        else
+                        {
+                            <span>Loading login...</span>
+                        }
+                    }
+                    else
+                    {
+                        <div class="container mt-5">
+                            <div class="alert alert-danger" role="alert">
+                                <h4>Access Denied</h4>
+                                <p>You do not have permission to access this resource.</p>
+                                <hr>
+                                <a href="/" class="btn btn-outline-danger">Back to Home</a>
+                            </div>
+                        </div>
+                    }
+                </NotAuthorized>
+            </AuthorizeRouteView>
+            <FocusOnNavigate RouteData="@routeData" Selector="h1" />
+        </Found>
+        <NotFound>
+            <PageTitle>Not found</PageTitle>
+            <LayoutView Layout="@typeof(MainLayout)">
+                <p role="alert">Sorry, there's nothing at this address.</p>
+            </LayoutView>
+        </NotFound>
+    </Router>
+</CascadingAuthenticationState>

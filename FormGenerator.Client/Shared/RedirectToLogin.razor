@@ -1,0 +1,14 @@
+@inject NavigationManager Navigation
+@code {
+    protected override void OnInitialized()
+    {
+        //Navigation.NavigateTo("login");
+        // Check if we are already on the login page to prevent a loop
+        //if (!Navigation.Uri.Contains("/login"))
+        //{
+            Navigation.NavigateTo("login");
+        //}
+    }
+
+
+}

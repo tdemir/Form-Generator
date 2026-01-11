@@ -1,0 +1,457 @@
+@page "/forms/{FormId:int}/entry"
+@page "/forms/{FormId:int}/entry/{Id:int}"
+@using FormGenerator.Shared
+@using System.Text.Json
+@using Syncfusion.Blazor.Inputs
+@using Syncfusion.Blazor.Calendars
+@using Syncfusion.Blazor.Buttons
+@using Syncfusion.Blazor.DropDowns
+@inject HttpClient Http
+@inject NavigationManager Navigation
+
+<h3>@(Id == 0 ? "Add New Entry" : "Edit Entry")</h3>
+
+@if (formDefinition == null)
+{
+    <p>Loading...</p>
+}
+else
+{
+    <h4>@formDefinition.Title</h4>
+    
+    <div class="row">
+        <div class="col-md-8">
+            @{
+                // Group fields based on their assigned GroupId
+                // We join with the Groups definition to get Name and Order
+                var fieldsWithGroups = formDefinition.Fields.Select(f => new 
+                { 
+                    Field = f, 
+                    Group = formDefinition.Groups.FirstOrDefault(g => g.Id == f.GroupId) 
+                });
+
+                // Order by Group Order, then Field Order
+                var groupedFields = fieldsWithGroups
+                    .GroupBy(x => x.Group)
+                    .OrderBy(g => g.Key?.Order ?? int.MaxValue) // Groups without order (null) go last or explicitly ordered
+                    .ToList();
+            }
+
+            @foreach (var group in groupedFields)
+            {
+                var showBorderClass = (group.Key != null && !group.Key.ShowBorder) ? "border-0 shadow-none" : "";
+                
+                <div class="card mb-4 @showBorderClass">
+                    @if (group.Key != null && group.Key.ShowTitle)
+                    {
+                        <div class="card-header">
+                            <h5 class="mb-0">@group.Key.Name</h5>
+                        </div>
+                    }
+                    <div class="card-body">
+                        @foreach (var item in group.OrderBy(x => x.Field.Order))
+                        {
+                            var field = item.Field;
+                            var val = data.GetValue(field.Name)?.ToString();
+
+                            <div class="mb-3">
+                                @if (field.ShowLabel)
+                                {
+                                    <label class="form-label">@field.Label @(field.Required ? "*" : "")</label>
+                                }
+                                
+                                @if (field.Type == FieldType.Text)
+                                {
+                                     <SfTextBox Value="@val" ValueChange="@((Syncfusion.Blazor.Inputs.ChangedEventArgs args) => data.SetValue(field.Name, args.Value))"></SfTextBox>
+                                }
+                                else if (field.Type == FieldType.Number)
+                                {
+                                     double dVal = 0;
+                                     double.TryParse(val, out dVal);
+                                     <SfNumericTextBox TValue="double" Value="@dVal" ValueChange="@((Syncfusion.Blazor.Inputs.ChangeEventArgs<double> args) => data.SetValue(field.Name, args.Value))"></SfNumericTextBox>
+                                }
+                                else if (field.Type == FieldType.Date)
+                                {
+                                    DateTime dtVal = DateTime.Now; // Default to transaction date
+                                    if (!string.IsNullOrEmpty(val))
+                                    {
+                                         DateTime.TryParse(val, out dtVal);
+                                    }
+                                    else
+                                    {
+                                         // Ensure the default value is set in the data dictionary so it saves correctly if unchecked
+                                         data.SetValue(field.Name, dtVal); 
+                                    }
+                                    
+                                    string dateFormat = "dd.MM.yyyy";
+                                    if (!string.IsNullOrEmpty(field.Configuration))
+                                    {
+                                        if (field.Configuration.Trim().StartsWith("{"))
+                                        {
+                                            try
+                                            {
+                                                using var doc = JsonDocument.Parse(field.Configuration);
+                                                if (doc.RootElement.TryGetProperty("Format", out var fmtProp))
+                                                {
+                                                    dateFormat = fmtProp.GetString() ?? "dd.MM.yyyy";
+                                                }
+                                            }
+                                            catch { dateFormat = field.Configuration; }
+                                        }
+                                        else
+                                        {
+                                            dateFormat = field.Configuration;
+                                        }
+                                    }
+
+                                    <SfDatePicker TValue="DateTime" Value="@dtVal" Format="@dateFormat" ValueChange="@((Syncfusion.Blazor.Calendars.ChangedEventArgs<DateTime> args) => data.SetValue(field.Name, args.Value))"></SfDatePicker>
+                                }
+                                else if (field.Type == FieldType.Checkbox)
+                                {
+                                    bool bVal = false;
+                                    bool.TryParse(val, out bVal);
+                                    <div class="form-check">
+                                        <SfCheckBox TChecked="bool" Checked="@bVal" ValueChange="@((Syncfusion.Blazor.Buttons.ChangeEventArgs<bool> args) => data.SetValue(field.Name, args.Checked))"></SfCheckBox>
+                                    </div>
+                                }
+                                else if (field.Type == FieldType.Dropdown)
+                                {
+                                    var options = new List<string>();
+                                    if (!string.IsNullOrEmpty(field.Configuration))
+                                    {
+                                        if (field.Configuration.Trim().StartsWith("["))
+                                        {
+                                            try
+                                            {
+                                                var items = JsonSerializer.Deserialize<List<ChecklistItem>>(field.Configuration);
+                                                options = items?.Select(i => i.Text).ToList() ?? new List<string>();
+                                            }
+                                            catch { options = field.Configuration.Split(',').Select(o => o.Trim()).ToList(); }
+                                        }
+                                        else
+                                        {
+                                            options = field.Configuration.Split(',').Select(o => o.Trim()).ToList();
+                                        }
+                                    }
+                                    
+                                    <SfDropDownList TValue="string" TItem="string" Placeholder="Select..." DataSource="@options" Value="@val">
+                                        <DropDownListEvents TValue="string" TItem="string" ValueChange="@((Syncfusion.Blazor.DropDowns.ChangeEventArgs<string, string> args) => OnDropdownChange(field.Name, args.Value))"></DropDownListEvents>
+                                    </SfDropDownList>
+                                }
+                                else if (field.Type == FieldType.CascadingDropdown)
+                                {
+                                     var options = GetCascadingOptions(field, data);
+                                     <SfDropDownList TValue="string" TItem="string" Placeholder="Select..." DataSource="@options" Value="@val" Enabled="@(options.Any())">
+                                        <DropDownListEvents TValue="string" TItem="string" ValueChange="@((Syncfusion.Blazor.DropDowns.ChangeEventArgs<string, string> args) => data.SetValue(field.Name, args.Value))"></DropDownListEvents>
+                                    </SfDropDownList>
+                                }
+                                else if (field.Type == FieldType.Checklist)
+                                {
+                                    var items = GetChecklistItems(field, data);
+                                    for (int i = 0; i < items.Count; i++)
+                                    {
+                                        var index = i; // Avoid closure issues
+                                        var checklistItem = items[index];
+                                        <div class="row align-items-start mb-3 border-bottom pb-2">
+                                            <div class="col-auto text-muted fw-bold" style="width: 40px;">
+                                                @(index + 1).
+                                            </div>
+                                            <div class="col-auto pt-1">
+                                                <SfCheckBox TChecked="bool" Checked="@checklistItem.Checked" ValueChange="@((Syncfusion.Blazor.Buttons.ChangeEventArgs<bool> args) => { checklistItem.Checked = args.Checked; SaveChecklistData(field.Name, items); })"></SfCheckBox>
+                                            </div>
+                                            <div class="col">
+                                                <div class="fw-bold mb-1">@checklistItem.Text</div>
+                                                <SfTextBox Placeholder="Açıklama (opsiyonel)" Value="@checklistItem.Description" ValueChange="@((Syncfusion.Blazor.Inputs.ChangedEventArgs args) => { checklistItem.Description = args.Value; SaveChecklistData(field.Name, items); })"></SfTextBox>
+                                            </div>
+                                        </div>
+                                    }
+                                }
+                                else if (field.Type == FieldType.TextArea)
+                                {
+                                    <SfTextBox Multiline="true" Value="@val" ValueChange="@((Syncfusion.Blazor.Inputs.ChangedEventArgs args) => data.SetValue(field.Name, args.Value))"></SfTextBox>
+                                }
+                                else if (field.Type == FieldType.Label)
+                                {
+                                    var labelText = field.Label;
+                                    var alertType = "none";//"info";
+                                    
+                                    if (!string.IsNullOrEmpty(field.Configuration))
+                                    {
+                                        if (field.Configuration.Trim().StartsWith("{"))
+                                        {
+                                            try 
+                                            {
+                                                using var doc = JsonDocument.Parse(field.Configuration);
+                                                var root = doc.RootElement;
+                                                if (root.TryGetProperty("Text", out var textProp)) labelText = textProp.GetString() ?? field.Label;
+                                                if (root.TryGetProperty("Color", out var colorProp)) alertType = colorProp.GetString() ?? "info";
+                                            } 
+                                            catch { labelText = field.Configuration; }
+                                        }
+                                        else
+                                        {
+                                            labelText = field.Configuration;
+                                        }
+                                    }
+
+                                    var alertClass = alertType == "none" ? "" : $"alert alert-{alertType}";
+
+                                    <div class="@alertClass py-2 mb-0">
+                                        @labelText
+                                    </div>
+                                }
+                                else if (field.Type == FieldType.Custom)
+                                {
+                                    // Custom field implementation - for now a text area
+                                    <SfTextBox Multiline="true" Value="@val" ValueChange="@((Syncfusion.Blazor.Inputs.ChangedEventArgs args) => data.SetValue(field.Name, args.Value))"></SfTextBox>
+                                    <small class="text-muted">Custom Field (Legacy)</small>
+                                }
+                            </div>
+                        }
+                    </div>
+                </div>
+            }
+
+            <div class="mt-4">
+                <button class="btn btn-primary" @onclick="Save">Save</button>
+                <button class="btn btn-secondary" @onclick="Cancel">Cancel</button>
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter] public int FormId { get; set; }
+    [Parameter] public int Id { get; set; }
+
+    private FormDefinition? formDefinition;
+    private ConfigurableData data = new ConfigurableData();
+
+    protected override async Task OnInitializedAsync()
+    {
+        formDefinition = await Http.GetFromJsonAsync<FormDefinition>($"api/forms/{FormId}");
+        
+        if (Id != 0)
+        {
+            var formData = await Http.GetFromJsonAsync<FormData>($"api/data/item/{Id}");
+            if (formData != null)
+            {
+                data = new ConfigurableData(formData);
+            }
+        }
+    }
+
+    private void OnDropdownChange(string fieldName, string value)
+    {
+        data.SetValue(fieldName, value);
+        StateHasChanged(); // Refresh to update dependent fields
+    }
+
+    private List<string> GetCascadingOptions(FormField field, ConfigurableData currentData)
+    {
+        if (string.IsNullOrEmpty(field.Configuration)) return new List<string>();
+
+        try
+        {
+            // Expected Config: { "DependsOn": "City", "Options": { "Istanbul": ["Kadikoy", "Besiktas"], "Ankara": ["Cankaya"] } }
+            using var doc = JsonDocument.Parse(field.Configuration);
+            var root = doc.RootElement;
+            
+            if (root.TryGetProperty("DependsOn", out var dependsOnProp))
+            {
+                var parentField = dependsOnProp.GetString();
+                if (!string.IsNullOrEmpty(parentField))
+                {
+                    var parentValue = currentData.GetValue(parentField)?.ToString();
+                    
+                    if (!string.IsNullOrEmpty(parentValue) && root.TryGetProperty("Options", out var optionsProp))
+                    {
+                         if (optionsProp.TryGetProperty(parentValue, out var specificOptions))
+                         {
+                             return specificOptions.EnumerateArray().Select(x => x.GetString()!).ToList();
+                         }
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Ignore parse errors
+        }
+
+        return new List<string>();
+    }
+
+    private List<ChecklistItem> GetChecklistItems(FormField field, ConfigurableData currentData)
+    {
+        var existingValue = currentData.GetValue(field.Name);
+        List<ChecklistItem>? storedItems = null;
+
+        if (existingValue != null)
+        {
+            try
+            {
+                if (existingValue is JsonElement je)
+                {
+                    storedItems = JsonSerializer.Deserialize<List<ChecklistItem>>(je.GetRawText());
+                }
+                else if (existingValue is List<ChecklistItem> list)
+                {
+                    storedItems = list;
+                }
+            }
+            catch { }
+        }
+
+        var result = new List<ChecklistItem>();
+        
+        if (!string.IsNullOrEmpty(field.Configuration))
+        {
+            if (field.Configuration.Trim().StartsWith("["))
+            {
+                try
+                {
+                    var configItems = JsonSerializer.Deserialize<List<ChecklistItem>>(field.Configuration);
+                    if (configItems != null)
+                    {
+                        foreach (var item in configItems)
+                        {
+                            var existing = storedItems?.FirstOrDefault(i => i.Id == item.Id || (item.Id == 0 && i.Text == item.Text));
+                            result.Add(new ChecklistItem 
+                            { 
+                                Id = item.Id,
+                                Text = item.Text, 
+                                Checked = existing?.Checked ?? false, 
+                                Description = existing?.Description ?? "" 
+                            });
+                        }
+                    }
+                }
+                catch 
+                {
+                    // Fallback to legacy comma-separated if JSON fails but starts with [
+                }
+            }
+            
+            if (!result.Any())
+            {
+                var legacyItems = field.Configuration.Split(',').Select(o => o.Trim()).Where(o => !string.IsNullOrEmpty(o)).ToList();
+                foreach (var text in legacyItems)
+                {
+                    var existing = storedItems?.FirstOrDefault(i => i.Text == text);
+                    result.Add(new ChecklistItem 
+                    { 
+                        Text = text, 
+                        Checked = existing?.Checked ?? false, 
+                        Description = existing?.Description ?? "" 
+                    });
+                }
+            }
+        }
+
+        return result;
+    }
+
+    private void SaveChecklistData(string fieldName, List<ChecklistItem> items)
+    {
+        data.SetValue(fieldName, items);
+        StateHasChanged();
+    }
+
+    public class ChecklistItem
+    {
+        public int Id { get; set; }
+        public string Text { get; set; } = "";
+        public bool Checked { get; set; }
+        public string Description { get; set; } = "";
+    }
+
+    @inject IJSRuntime JSRuntime
+
+    private async Task Save()
+    {
+        // Client-side validation
+        if (formDefinition?.Fields != null)
+        {
+            foreach (var field in formDefinition.Fields)
+            {
+                if (field.Required)
+                {
+                    var val = data.GetValue(field.Name);
+                    if (val == null || string.IsNullOrWhiteSpace(val.ToString()))
+                    {
+                        await JSRuntime.InvokeVoidAsync("alert", $"Field '{field.Label}' is required.");
+                        return;
+                    }
+                }
+            }
+        }
+
+        var json = JsonSerializer.Serialize(data.Values);
+        if (Id == 0)
+        {
+             await Http.PostAsJsonAsync($"api/data/{FormId}", json);
+        }
+        else
+        {
+             await Http.PutAsJsonAsync($"api/data/{Id}", json);
+        }
+        
+        Navigation.NavigateTo($"forms/{FormId}");
+    }
+
+    private void Cancel()
+    {
+        Navigation.NavigateTo($"forms/{FormId}");
+    }
+
+    // Reuse ConfigurableData class logic (copy-paste in simplified pattern or move to Shared if frequent, keeping here for simplicity as instructed)
+    public class ConfigurableData
+    {
+        public int Id { get; set; }
+        public Dictionary<string, object> Values { get; set; } = new();
+
+        public ConfigurableData() { }
+
+        public ConfigurableData(FormData source)
+        {
+            Id = source.Id;
+            try
+            {
+                Values = JsonSerializer.Deserialize<Dictionary<string, object>>(source.JsonData) ?? new();
+            }
+            catch
+            {
+                Values = new();
+            }
+        }
+
+        public object? GetValue(string key)
+        {
+            if (Values.ContainsKey(key))
+            {
+                var val = Values[key];
+                 if (val is JsonElement je)
+                {
+                    if (je.ValueKind == JsonValueKind.String) return je.GetString();
+                    if (je.ValueKind == JsonValueKind.Number) return je.GetDouble();
+                    if (je.ValueKind == JsonValueKind.True || je.ValueKind == JsonValueKind.False) return je.GetBoolean();
+                }
+                return val;
+            }
+            return null;
+        }
+
+        public void SetValue(string key, object? value)
+        {
+            if (Values.ContainsKey(key))
+            {
+                Values[key] = value!;
+            }
+            else
+            {
+                Values.Add(key, value!);
+            }
+        }
+    }
+}

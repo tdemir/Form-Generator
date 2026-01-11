@@ -1,0 +1,151 @@
+@page "/login"
+@attribute [AllowAnonymous]
+@using FormGenerator.Shared
+@using FormGenerator.Client.Services
+@inject HttpClient Http
+@inject RoleService RoleService
+@inject NavigationManager Navigation
+@layout NoMenuLayout
+
+<div class="login-container">
+    <div class="login-card shadow-lg">
+        <div class="login-header text-center">
+            <h2 class="fw-bold text-primary mb-2">FormGenerator</h2>
+            <p class="text-muted">Please sign in to your account</p>
+        </div>
+        
+        <div class="card-body p-4">
+            @if (!string.IsNullOrEmpty(errorMessage))
+            {
+                <SfMessage Severity="MessageSeverity.Error" ShowCloseIcon="true" CssClass="mb-4">
+                    @errorMessage
+                </SfMessage>
+            }
+
+            <EditForm Model="@loginRequest" OnValidSubmit="HandleLogin">
+                <DataAnnotationsValidator />
+                
+                <div class="mb-4">
+                    <label class="form-label fw-semibold">Email address</label>
+                    <SfTextBox @bind-Value="loginRequest.Email" 
+                               Placeholder="name@example.com" 
+                               FloatLabelType="FloatLabelType.Never"
+                               HtmlAttributes="@(new Dictionary<string, object> { { "type", "email" } })">
+                    </SfTextBox>
+                    <ValidationMessage For="@(() => loginRequest.Email)" class="text-danger small mt-1" />
+                </div>
+
+                <div class="mb-4">
+                    <label class="form-label fw-semibold">Password</label>
+                    <SfTextBox @bind-Value="loginRequest.Password" 
+                               Placeholder="••••••••" 
+                               Type="Syncfusion.Blazor.Inputs.InputType.Password"
+                               FloatLabelType="FloatLabelType.Never">
+                    </SfTextBox>
+                    <ValidationMessage For="@(() => loginRequest.Password)" class="text-danger small mt-1" />
+                </div>
+
+                <SfButton Type="submit" IsPrimary="true" CssClass="w-100 py-3 fw-bold e-outline" Disabled="@isSubmitting">
+                    @if (isSubmitting)
+                    {
+                        <span class="spinner-border spinner-border-sm me-2" role="status"></span>
+                        <span>Signing in...</span>
+                    }
+                    else
+                    {
+                        <span>Sign in</span>
+                    }
+                </SfButton>
+            </EditForm>
+        </div>
+        
+        <div class="login-footer text-center py-3 bg-light border-top mt-2">
+            <span class="text-muted small">SuperAdmin Test: sa@test.com / 123</span>
+        </div>
+    </div>
+</div>
+
+<style>
+    body {
+        overflow: hidden !important;
+    }
+    .login-container {
+        height: 100vh;
+        width: 100vw;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: linear-gradient(rgba(255, 255, 255, 0.4), rgba(255, 255, 255, 0.4)), url('https://images.unsplash.com/photo-1497215728101-856f4ea42174?ixlib=rb-1.2.1&auto=format&fit=crop&w=1350&q=80');
+        background-size: cover;
+        background-position: center;
+        overflow: hidden;
+        position: fixed;
+        top: 0;
+        left: 0;
+    }
+    .login-card {
+        width: 100%;
+        max-width: 420px;
+        background: rgba(255, 255, 255, 0.9);
+        backdrop-filter: blur(10px);
+        border-radius: 16px;
+        overflow: hidden;
+        border: 1px solid rgba(255, 255, 255, 0.2);
+        box-shadow: 0 10px 30px rgba(0,0,0,0.1);
+    }
+    .login-header {
+        padding: 2.5rem 2rem 1rem;
+    }
+    .e-btn.e-primary {
+        background: #4e73df;
+        border-color: #4e73df;
+        transition: all 0.3s ease;
+        height: 50px;
+        border-radius: 8px;
+    }
+    .e-btn.e-primary:hover {
+        background: #2e59d9;
+        border-color: #2e59d9;
+        transform: translateY(-2px);
+        box-shadow: 0 4px 12px rgba(78, 115, 223, 0.25);
+    }
+    .e-input-group {
+        border-radius: 8px !important;
+        height: 45px;
+    }
+</style>
+
+@code {
+    private LoginRequest loginRequest = new();
+    private string errorMessage = "";
+    private bool isSubmitting = false;
+
+    private async Task HandleLogin()
+    {
+        isSubmitting = true;
+        errorMessage = "";
+
+        try
+        {
+            var result = await RoleService.Login(loginRequest);
+
+            if (result.Success)
+            {
+                Navigation.NavigateTo("/");
+            }
+            else
+            {
+                errorMessage = result.Message;
+            }
+        }
+        catch (Exception ex)
+        {
+            errorMessage = "A connection error occurred. Please try again later.";
+            Console.WriteLine(ex.Message);
+        }
+        finally
+        {
+            isSubmitting = false;
+        }
+    }
+}

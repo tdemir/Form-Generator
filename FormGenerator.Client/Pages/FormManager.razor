@@ -1,0 +1,100 @@
+@page "/form-manager"
+@using FormGenerator.Shared
+@using Syncfusion.Blazor.Grids
+@using Syncfusion.Blazor.Buttons
+@using Microsoft.AspNetCore.Authorization
+@attribute [Authorize(Roles = AppRoles.SuperAdmin)]
+@inject HttpClient Http
+@inject NavigationManager Navigation
+@inject IJSRuntime JSRuntime
+
+<div class="container-fluid py-4">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <h2 class="fw-bold text-primary mb-0">
+            <i class="oi oi-list-rich me-2"></i>Form Management
+        </h2>
+    </div>
+
+    <p class="text-muted mb-4">Manage and monitor your dynamic forms and their collected data.</p>
+
+@if (forms == null)
+{
+    <p><em>Loading...</em></p>
+}
+else
+{
+    <SfGrid DataSource="@forms" AllowPaging="true" AllowSorting="true" Toolbar="@(new List<string>() { "Add", "Search" })">
+        <GridEvents OnActionBegin="ActionBeginHandler" TValue="FormDefinition"></GridEvents>
+        <GridEditSettings AllowDeleting="true" AllowAdding="true" AllowEditing="true" AllowEditOnDblClick="false"></GridEditSettings>
+        <GridColumns>
+            <GridColumn Field=@nameof(FormDefinition.Id) IsPrimaryKey="true" Visible="false"></GridColumn>
+            <GridColumn Field=@nameof(FormDefinition.Name) HeaderText="Form Name" Width="200"></GridColumn>
+            <GridColumn Field=@nameof(FormDefinition.Title) HeaderText="Title" Width="250"></GridColumn>
+            <GridColumn Field=@nameof(FormDefinition.CreatedDate) HeaderText="Created At" Format="dd.MM.yyyy HH:mm" Width="180"></GridColumn>
+            <GridColumn HeaderText="Actions" TextAlign="TextAlign.Center" Width="250">
+                <Template>
+                    @{
+                        var form = (context as FormDefinition)!;
+                        <div class="d-flex justify-content-center gap-1">
+                            <SfButton CssClass="e-primary e-small" IconCss="e-icons e-eye" Content="View" @onclick="@(() => Navigation.NavigateTo($"forms/{form.Id}"))"></SfButton>
+                            <SfButton CssClass="e-secondary e-small" IconCss="e-icons e-edit" Content="Edit" @onclick="@(() => Navigation.NavigateTo($"form-builder/{form.Id}"))"></SfButton>
+                            <SfButton CssClass="e-danger e-small" IconCss="e-icons e-delete" Content="Delete" @onclick="@(() => DeleteForm(form.Id, form.Name))"></SfButton>
+                        </div>
+                    }
+                </Template>
+            </GridColumn>
+        </GridColumns>
+    </SfGrid>
+}
+</div>
+
+@code {
+    private List<FormDefinition>? forms;
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadForms();
+    }
+
+    private async Task LoadForms()
+    {
+        forms = await Http.GetFromJsonAsync<List<FormDefinition>>("api/forms");
+    }
+
+    public async Task ActionBeginHandler(ActionEventArgs<FormDefinition> args)
+    {
+        if (args.RequestType == Syncfusion.Blazor.Grids.Action.Add)
+        {
+            args.Cancel = true;
+            Navigation.NavigateTo("form-builder");
+        }
+        else if (args.RequestType == Syncfusion.Blazor.Grids.Action.BeginEdit)
+        {
+            args.Cancel = true;
+            Navigation.NavigateTo($"form-builder/{args.Data.Id}");
+        }
+        else if (args.RequestType == Syncfusion.Blazor.Grids.Action.Delete)
+        {
+            args.Cancel = true;
+            await DeleteForm(args.Data.Id, args.Data.Name);
+        }
+    }
+
+    private async Task DeleteForm(int id, string name)
+    {
+        bool confirmed = await JSRuntime.InvokeAsync<bool>("confirm", $"'{name}' formunu silmek istediğinize emin misiniz? Bu işlem geri alınamaz ve tüm veriler silinir.");
+        if (confirmed)
+        {
+            var response = await Http.DeleteAsync($"api/forms/{id}");
+            if (response.IsSuccessStatusCode)
+            {
+                await LoadForms();
+                Navigation.NavigateTo("/form-manager", true);
+            }
+            else
+            {
+                await JSRuntime.InvokeVoidAsync("alert", "Error deleting form.");
+            }
+        }
+    }
+}

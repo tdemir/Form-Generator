@@ -1,0 +1,273 @@
+@page "/user-management"
+@using FormGenerator.Shared
+@using Syncfusion.Blazor.Grids
+@using Syncfusion.Blazor.DropDowns
+@using Microsoft.AspNetCore.Authorization
+@attribute [Authorize(Roles = AppRoles.SuperAdmin)]
+@inject HttpClient Http
+@inject IJSRuntime JSRuntime
+
+<div class="container-fluid py-4">
+    <div class="d-flex justify-content-between align-items-center mb-4">
+        <h2 class="fw-bold text-primary mb-0">
+            <i class="oi oi-people me-2"></i>User Management
+        </h2>
+    </div>
+
+    @if (users == null)
+    {
+        <div class="d-flex justify-content-center py-5">
+            <div class="spinner-border text-primary" role="status">
+                <span class="visually-hidden">Loading...</span>
+            </div>
+        </div>
+    }
+    else
+    {
+        <SfGrid @ref="Grid" TValue="AppUser" DataSource="@users" Toolbar="@(new List<string>() { "Add", "Search" })" AllowPaging="true" AllowSorting="true">
+            <GridEvents OnActionBegin="ActionBeginHandler" TValue="AppUser"></GridEvents>
+            <GridEditSettings AllowAdding="true" AllowEditing="true" AllowDeleting="true" Mode="EditMode.Dialog" AllowEditOnDblClick="false">
+                <Template>
+                    @{
+                        var user = (context as AppUser)!;
+                        <div class="p-3">
+                            <div class="row mb-3">
+                                <div class="col-6">
+                                    <label class="form-label fw-bold">First Name</label>
+                                    <SfTextBox @bind-Value="@user.FirstName" Placeholder="First Name"></SfTextBox>
+                                </div>
+                                <div class="col-6">
+                                    <label class="form-label fw-bold">Last Name</label>
+                                    <SfTextBox @bind-Value="@user.LastName" Placeholder="Last Name"></SfTextBox>
+                                </div>
+                            </div>
+                            <div class="mb-3">
+                                <label class="form-label fw-bold">Email</label>
+                                <SfTextBox @bind-Value="@user.Email" Placeholder="Email" Type="InputType.Email"></SfTextBox>
+                            </div>
+                            <div class="mb-3">
+                                <label class="form-label fw-bold">Password</label>
+                                <SfTextBox @bind-Value="@user.Password" Placeholder="@(user.Id == 0 ? "Enter password" : "Leave blank to keep current")" Type="InputType.Password"></SfTextBox>
+                                @if (user.Id != 0)
+                                {
+                                    <small class="text-muted">Only enter a value if you wish to change the password.</small>
+                                }
+                            </div>
+                            <div class="mb-3">
+                                <label class="form-label fw-bold">Roles</label>
+                                <SfMultiSelect TValue="int[]" TItem="AppRole" DataSource="@availableRoles" 
+                                              @bind-Value="@selectedRoleIds" Placeholder="Select Roles">
+                                    <MultiSelectFieldSettings Text="Name" Value="Id"></MultiSelectFieldSettings>
+                                </SfMultiSelect>
+                            </div>
+                            <div class="mb-3">
+                                <label class="form-label fw-bold">Active</label>
+                                <SfCheckBox @bind-Checked="@user.IsActive" Label="Account is active"></SfCheckBox>
+                            </div>
+                        </div>
+                    }
+                </Template>
+            </GridEditSettings>
+            <GridColumns>
+                <GridColumn Field=@nameof(AppUser.Id) IsPrimaryKey="true" Visible="false"></GridColumn>
+                <GridColumn Field=@nameof(AppUser.FirstName) HeaderText="First Name" Width="150"></GridColumn>
+                <GridColumn Field=@nameof(AppUser.LastName) HeaderText="Last Name" Width="150"></GridColumn>
+                <GridColumn Field=@nameof(AppUser.Email) HeaderText="Email" Width="250"></GridColumn>
+                <GridColumn HeaderText="Roles" Width="200">
+                    <Template>
+                        @{
+                            var user = (context as AppUser)!;
+                            foreach (var ur in user.UserRoles)
+                            {
+                                <span class="badge bg-secondary me-1">@ur.Role?.Name</span>
+                            }
+                        }
+                    </Template>
+                </GridColumn>
+                <GridColumn Field=@nameof(AppUser.IsActive) HeaderText="Status" Width="120">
+                    <Template>
+                        @{
+                            var user = (context as AppUser)!;
+                            if (user.IsActive)
+                            {
+                                <span class="badge bg-success">Active</span>
+                            }
+                            else
+                            {
+                                <span class="badge bg-danger">Inactive</span>
+                            }
+                        }
+                    </Template>
+                </GridColumn>
+                <GridColumn HeaderText="Actions" TextAlign="TextAlign.Center" Width="250">
+                    <Template>
+                        @{
+                            var user = (context as AppUser)!;
+                            <div class="d-flex justify-content-center gap-1">
+                                <SfButton CssClass="e-secondary e-small" IconCss="e-icons e-edit" Content="Edit" @onclick="@(() => OnEditUser(user))"></SfButton>
+                                <SfButton CssClass="e-danger e-small" IconCss="e-icons e-delete" Content="Delete" @onclick="@(() => OnDeleteUser(user))"></SfButton>
+                                <SfButton CssClass="e-warning e-small" IconCss="e-icons e-block" Content="Revoke" @onclick="@(() => OnRevokeUser(user))"></SfButton>
+                                @if (user.IsActive)
+                                {
+                                    <SfButton CssClass="e-info e-small" IconCss="e-icons e-close" Content="Deactivate" @onclick="@(() => OnToggleActiveUser(user))"></SfButton>
+                                }
+                                else
+                                {
+                                    <SfButton CssClass="e-success e-small" IconCss="e-icons e-check" Content="Activate" @onclick="@(() => OnToggleActiveUser(user))"></SfButton>
+                                }
+                            </div>
+                        }
+                    </Template>
+                </GridColumn>
+            </GridColumns>
+        </SfGrid>
+    }
+</div>
+
+@code {
+    private List<AppUser>? users;
+    private List<AppRole> availableRoles = new();
+    private SfGrid<AppUser>? Grid;
+    private int[] selectedRoleIds = Array.Empty<int>();
+
+    protected override async Task OnInitializedAsync()
+    {
+        await LoadData();
+        var roles = await Http.GetFromJsonAsync<List<AppRole>>("api/users/roles");
+        if (roles != null)
+        {
+            availableRoles = roles;
+        }
+    }
+
+    private async Task LoadData()
+    {
+        users = await Http.GetFromJsonAsync<List<AppUser>>("api/users");
+    }
+
+    public async Task ActionBeginHandler(ActionEventArgs<AppUser> args)
+    {
+        if (args.RequestType == Syncfusion.Blazor.Grids.Action.BeginEdit)
+        {
+            selectedRoleIds = args.Data.UserRoles.Select(ur => ur.RoleId).ToArray();
+        }
+        else if (args.RequestType == Syncfusion.Blazor.Grids.Action.Add)
+        {
+            selectedRoleIds = Array.Empty<int>();
+        }
+        else if (args.RequestType == Syncfusion.Blazor.Grids.Action.Save)
+        {
+            args.Data.UserRoles = selectedRoleIds.Select(id => new AppUserRole { RoleId = id }).ToList();
+
+            if (args.Data.Id == 0)
+            {
+                if (string.IsNullOrEmpty(args.Data.Password))
+                {
+                    await JSRuntime.InvokeVoidAsync("alert", "Password is required for new users.");
+                    args.Cancel = true;
+                    return;
+                }
+                var response = await Http.PostAsJsonAsync("api/users", args.Data);
+                if (!response.IsSuccessStatusCode)
+                {
+                    var error = await response.Content.ReadAsStringAsync();
+                    await JSRuntime.InvokeVoidAsync("alert", $"Failed to create user: {error}");
+                    args.Cancel = true;
+                    return;
+                }
+            }
+            else
+            {
+                var response = await Http.PutAsJsonAsync($"api/users/{args.Data.Id}", args.Data);
+                if (!response.IsSuccessStatusCode)
+                {
+                    var error = await response.Content.ReadAsStringAsync();
+                    await JSRuntime.InvokeVoidAsync("alert", $"Failed to update user: {error}");
+                    args.Cancel = true;
+                    return;
+                }
+            }
+            await LoadData();
+            args.Cancel = true;
+            if (Grid != null) await Grid.CloseEditAsync();
+        }
+        else if (args.RequestType == Syncfusion.Blazor.Grids.Action.Delete)
+        {
+            args.Cancel = true;
+            bool confirmed = await JSRuntime.InvokeAsync<bool>("confirm", $"'{args.Data.Email}' kullanıcısını silmek istediğinize emin misiniz?");
+            if (confirmed)
+            {
+                var response = await Http.DeleteAsync($"api/users/{args.Data.Id}");
+                if (response.IsSuccessStatusCode)
+                {
+                    await LoadData();
+                }
+                else
+                {
+                    var error = await response.Content.ReadAsStringAsync();
+                    await JSRuntime.InvokeVoidAsync("alert", $"Failed to delete user: {error}");
+                }
+            }
+        }
+    }
+
+    private async Task OnEditUser(AppUser user)
+    {
+        if (Grid != null)
+        {
+            var index = await Grid.GetRowIndexByPrimaryKeyAsync(user.Id);
+            await Grid.SelectRowAsync(index);
+            await Grid.StartEditAsync();
+        }
+    }
+
+    private async Task OnDeleteUser(AppUser user)
+    {
+        if (Grid != null)
+        {
+            var index = await Grid.GetRowIndexByPrimaryKeyAsync(user.Id);
+            await Grid.SelectRowAsync(index);
+            await Grid.DeleteRecordAsync();
+        }
+    }
+
+    private async Task OnRevokeUser(AppUser user)
+    {
+        bool confirmed = await JSRuntime.InvokeAsync<bool>("confirm", $"'{user.Email}' kullanıcısının TÜM oturumlarını anında iptal etmek istediğinize emin misiniz?");
+        if (confirmed)
+        {
+            var response = await Http.PostAsync($"api/auth/revoke/{user.Id}", null);
+            if (response.IsSuccessStatusCode)
+            {
+                await JSRuntime.InvokeVoidAsync("alert", "Kullanıcının tüm oturumları başarıyla iptal edildi.");
+                await LoadData();
+            }
+            else
+            {
+                var error = await response.Content.ReadAsStringAsync();
+                await JSRuntime.InvokeVoidAsync("alert", $"İşlem başarısız: {error}");
+            }
+        }
+    }
+
+    private async Task OnToggleActiveUser(AppUser user)
+    {
+        var action = user.IsActive ? "deaktif" : "aktif";
+        bool confirmed = await JSRuntime.InvokeAsync<bool>("confirm", $"'{user.Email}' kullanıcısını {action} hale getirmek istediğinize emin misiniz?");
+        if (confirmed)
+        {
+            user.IsActive = !user.IsActive;
+            var response = await Http.PutAsJsonAsync($"api/users/{user.Id}", user);
+            if (response.IsSuccessStatusCode)
+            {
+                //await JSRuntime.InvokeVoidAsync("alert", $"Kullanıcı başarıyla {action} hale getirildi.");
+                await LoadData();
+            }
+            else
+            {
+                var error = await response.Content.ReadAsStringAsync();
+                await JSRuntime.InvokeVoidAsync("alert", $"İşlem başarısız: {error}");
+            }
+        }
+    }
+}
